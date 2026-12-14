@@ -12,6 +12,49 @@ from ..config import Config
 from ..utils import eva_logger
 
 
+def ensure_sam2_checkpoint(config: Config, download: bool = True) -> Path:
+    """Vérifie la présence du checkpoint SAM2 et le télécharge si besoin"""
+    path = Path(config.checkpoint_path)
+    if path.exists():
+        return path
+    if not download:
+        raise FileNotFoundError(f"❌ Checkpoint SAM2 non trouvé: {path}")
+
+    import urllib.request
+    url = config.sam2_checkpoint_url
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".part")
+    print(f"⬇️  Téléchargement du checkpoint SAM2: {url}")
+    try:
+        urllib.request.urlretrieve(url, tmp)
+        tmp.rename(path)
+    except Exception as e:
+        tmp.unlink(missing_ok=True)
+        raise FileNotFoundError(
+            f"❌ Checkpoint SAM2 non trouvé et téléchargement impossible ({e}). "
+            f"Téléchargez {url} dans {path.parent}"
+        ) from e
+    return path
+
+
+def build_sam2_predictor(config: Config, verbose: bool = True):
+    """Construit le SAM2VideoPredictor correspondant à la configuration"""
+    try:
+        from sam2.build_sam import build_sam2_video_predictor
+    except ImportError:
+        raise ImportError("❌ SAM2 non installé. Installez-le avec: "
+                          "pip install 'sam-2 @ git+https://github.com/facebookresearch/sam2.git'")
+    ensure_sam2_checkpoint(config)
+    if verbose:
+        print(f"🤖 SAM2 {config.SAM2_SIZE} sur {config.device} ({config.checkpoint_path.name})")
+    predictor = build_sam2_video_predictor(
+        config_file=config.model_config_path,
+        ckpt_path=str(config.checkpoint_path),
+        device=config.device,
+    )
+    return predictor.float()
+
+
 class SAM2Tracker:
     """Wrapper pour SAM2 Video Predictor avec gestion simplifiée"""
     
@@ -35,9 +78,8 @@ class SAM2Tracker:
             print(f"   💾 Checkpoint: {self.config.checkpoint_path}")
             print(f"   🖥️  Device: {self.config.device}")
         
-        # Vérification du checkpoint
-        if not self.config.checkpoint_path.exists():
-            raise FileNotFoundError(f"❌ Checkpoint SAM2 non trouvé: {self.config.checkpoint_path}")
+        # Vérification du checkpoint (téléchargement automatique si absent)
+        ensure_sam2_checkpoint(self.config)
         
         # Construction du predictor avec gestion des types
         self.predictor = build_sam2_video_predictor(
@@ -248,7 +290,7 @@ class SAM2Tracker:
             ):
                 propagation_results[out_frame_idx] = {
                     'obj_ids': out_obj_ids,
-                    'mask_logits': out_mask_logits
+                    'mask_logits': (out_mask_logits > 0.0).cpu()  # masques binaires sur CPU (mémoire)
                 }
         
         # Phase 2: Propagation avant (anchor → fin)
@@ -268,7 +310,7 @@ class SAM2Tracker:
                 
                 propagation_results[out_frame_idx] = {
                     'obj_ids': out_obj_ids,
-                    'mask_logits': out_mask_logits
+                    'mask_logits': (out_mask_logits > 0.0).cpu()  # masques binaires sur CPU (mémoire)
                 }
         
         print(f"✅ Propagation terminée: {len(propagation_results)} frames")
@@ -468,7 +510,7 @@ class SAM2Tracker:
                     if segment['start'] <= out_frame_idx <= segment['end']:
                         propagation_results[out_frame_idx] = {
                             'obj_ids': out_obj_ids,
-                            'mask_logits': out_mask_logits
+                            'mask_logits': (out_mask_logits > 0.0).cpu()  # masques binaires sur CPU (mémoire)
                         }
             else:
                 # Propagation avant
@@ -485,7 +527,7 @@ class SAM2Tracker:
                         if out_frame_idx not in propagation_results:
                             propagation_results[out_frame_idx] = {
                                 'obj_ids': out_obj_ids,
-                                'mask_logits': out_mask_logits
+                                'mask_logits': (out_mask_logits > 0.0).cpu()  # masques binaires sur CPU (mémoire)
                             }
         
         eva_logger.success(f"Propagation multi-anchor terminée: {len(propagation_results)} frames")

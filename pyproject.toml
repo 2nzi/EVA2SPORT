@@ -23,15 +23,12 @@ classifiers = [
 
 # Dependencies avec versions spécifiées pour la reproductibilité
 dependencies = [
-    # PYTORCH - Version de base, GPU forcé par install.ps1
-    "torch>=2.5.1",          # ✅ Remettre
-    "torchvision>=0.20.1",   # ✅ Remettre
-    "torchaudio>=2.5.1",     # ✅ Remettre
+    # SAM2 est installé à part (après PyTorch) par install.ps1 / install.sh,
+    # ou via l'extra : pip install -e ".[sam2]"
 
-    "torch @ https://download.pytorch.org/whl/cu121/torch-2.5.1%2Bcu121-cp310-cp310-win_amd64.whl",
-    "torchvision @ https://download.pytorch.org/whl/cu121/torchvision-0.20.1%2Bcu121-cp310-cp310-win_amd64.whl",
-    "torchaudio @ https://download.pytorch.org/whl/cu121/torchaudio-2.5.1%2Bcu121-cp310-cp310-win_amd64.whl",
-
+    # PYTORCH - version CUDA installée par install.ps1 / install.sh si un GPU est détecté
+    "torch>=2.5.1",
+    "torchvision>=0.20.1",
 
     # Computer Vision
     "opencv-python>=4.10.0",
@@ -46,7 +43,7 @@ dependencies = [
     "scikit-learn>=1.3.0",
     
     # Detection & Tracking
-    "ultralytics>=8.0.0",
+    "ultralytics>=8.3.0",     # YOLO11 : détection des joueurs (mode auto)
     "supervision>=0.20.0",
     "pycocotools>=2.0.6",
     
@@ -87,6 +84,10 @@ jupyter = [
     "notebook>=7.0.0",
 ]
 
+sam2 = [
+    "sam-2 @ git+https://github.com/facebookresearch/sam2.git"
+]
+
 dev = [
     "pytest>=7.0.0",
     "black>=23.0.0",
@@ -94,11 +95,6 @@ dev = [
     "flake8>=6.0.0",
 ]
 
-sam2 = [
-    "sam-2 @ git+https://github.com/facebookresearch/sam2.git"
-]
-
-# SAM2 installé séparément depuis GitHub dans install.ps1
 
 [project.urls]
 Homepage = "https://github.com/2nzi/EVA2SPORT"

@@ -62,7 +62,7 @@ class ProjectExporter:
         print(f"\n📊 STATISTIQUES FINALES:")
         print(f"   🎬 Frames traitées: {frames_with_annotations}")
         print(f"   🎯 Annotations totales: {total_annotations}")
-        print(f"   📊 Moyenne par frame: {total_annotations / frames_with_annotations:.1f}")
+        print(f"   📊 Moyenne par frame: {total_annotations / max(1, frames_with_annotations):.1f}")
         
         # Statistiques par type d'objet
         type_counts = {}
@@ -109,7 +109,7 @@ class ProjectExporter:
             f.write(f"\n🎯 ANNOTATIONS ({total_annotations} total):\n")
             f.write("-" * 30 + "\n")
             f.write(f"  📊 Frames avec annotations: {len(project_data['annotations'])}\n")
-            f.write(f"  📊 Moyenne par frame: {total_annotations / len(project_data['annotations']):.1f}\n")
+            f.write(f"  📊 Moyenne par frame: {total_annotations / max(1, len(project_data['annotations'])):.1f}\n")
             
             f.write(f"\n")
         
@@ -153,7 +153,7 @@ class ProjectExporter:
                 "anchor_frame": anchor_frame,
                 "static_video": False
             },
-            "calibration": project_config['calibration'],
+            "calibration": project_config.get('calibration'),
             "objects": objects,
             "initial_annotations": project_config['initial_annotations'],
             "annotations": {}
@@ -174,6 +174,10 @@ class ProjectExporter:
         reference_frame = self.config.get_closest_initial_annotation_frame(
             project_config['initial_annotations']
         )
+
+        # Mode vidéo complète : pas de segment, l'ancrage est l'index traité de la frame
+        if not (self.config.is_segment_mode or self.config.is_event_mode):
+            return reference_frame // self.config.FRAME_INTERVAL
         
         # Utiliser la méthode centralisée pour calculer les bornes et l'ancrage (sans logs répétés)
         _, _, anchor_frame_in_segment = self.config.calculate_segment_bounds_and_anchor(reference_frame, verbose=False)
@@ -234,7 +238,9 @@ class ProjectExporter:
             objects[obj_id] = {
                 "id": obj_id,
                 "type": obj_type,
+                "source": config_obj.get('source', 'manual'),
                 "team": config_obj.get('team', None),
+                "team_color": config_obj.get('team_color', None),
                 "jersey_number": config_obj.get('jersey_number', None),
                 "jersey_color": config_obj.get('jersey_color', None),
                 "role": config_obj.get('role', None),

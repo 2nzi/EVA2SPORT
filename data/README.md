@@ -18,6 +18,10 @@ graph TD
     E --> F
 ```
 
+> 🆕 **Mode auto (YOLO + SAM2)** : seule la vidéo est obligatoire. Les deux fichiers ci-dessous
+> deviennent optionnels : `*_calib.json` active la projection terrain / minimap, `*_objects.json`
+> ajoute des objets à suivre (ballon, arbitre...). Voir `python examples/auto_tracking.py --help`.
+
 ## 📋 Structure des fichiers requis
 
 Pour chaque vidéo, vous devez avoir :

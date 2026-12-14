@@ -105,6 +105,51 @@ Ouvrir le projet dans votre IDE et ouvrir un terminal à l'interieur
 <br>
 
 
+## 🆕 Tracking automatique des joueurs (YOLO + SAM2)
+
+Plus besoin de cliquer chaque joueur : **YOLO détecte les joueurs**, **SAM2 garde leur identité**.
+
+| | YOLO seul | EVA2SPORT auto (YOLO + SAM2) |
+|---|---|---|
+| Trouver les joueurs | ✅ | ✅ (YOLO) |
+| Garder le même ID après un croisement / une occlusion | ❌ change souvent | ✅ mémoire de masques SAM2 |
+| Joueur qui entre dans le champ | ✅ | ✅ re-détection YOLO à chaque bloc |
+| Joueur qui disparaît puis revient | ❌ nouvel ID | ✅ ré-identification (position + couleur du maillot) |
+| Équipes | ❌ | ✅ regroupement par couleur de maillot |
+
+```bash
+# Une vidéo dans data/videos/ma_video.mp4 suffit
+python examples/auto_tracking.py ma_video
+
+# Autour d'un événement, modèle SAM2 large (GPU)
+python examples/auto_tracking.py ma_video --event 959.7 --before 3 --after 3 --sam2-model large
+
+# Ignorer une incrustation (tableau des scores...) : fractions de l'image
+python examples/auto_tracking.py ma_video --ignore-region 0.37 0.63 0.63 1.0
+```
+
+```python
+from eva2sport import EVA2SportPipeline
+
+pipeline = EVA2SportPipeline("ma_video", tracking_mode="auto", sam2_model="large", chunk_size=30)
+results = pipeline.run_full_pipeline(export_video=True)
+```
+
+**Comment ça marche :** la vidéo est traitée par blocs de `chunk_size` frames. Au début de chaque bloc,
+chaque joueur suivi est ré-injecté dans SAM2 avec son dernier masque (même ID), et YOLO cherche les
+joueurs non suivis (nouveaux ou à ré-identifier). La mémoire utilisée dépend de `chunk_size`, pas de la
+longueur de la vidéo.
+
+- `*_objects.json` devient **optionnel** : s'il existe, ses objets (ballon, arbitre...) sont suivis en plus.
+  Sans `tracking_mode`, l'ancien mode manuel est utilisé quand ce fichier existe.
+- `*_calib.json` est **optionnel** : sans calibration, pas de projection terrain ni de minimap.
+- Modèle SAM2 : `tiny`, `small`, `base_plus` ou `large` (par défaut `large` sur GPU, `tiny` sur CPU),
+  téléchargé automatiquement dans `checkpoints/`.
+- ⚠️ Sur CPU, compter ~10-30 s par frame avec une vingtaine de joueurs : utilisez un GPU (ou Colab) pour
+  des vidéos longues.
+
+<br>
+
 ## 📊 Workflow Complet - 3 Étapes
 
 ### 🎯 **Étape 1 : Préparez vos données**
@@ -147,8 +192,11 @@ Ouvrir le projet dans votre IDE et ouvrir un terminal à l'interieur
 **Plusieurs scripts selon vos besoins :**
 
 ```powershell
+# Tracking automatique des joueurs (YOLO + SAM2)
+python examples/auto_tracking.py ma_video
+
 # Mode événement lecture csv events
-python examples/event_processing.py
+python examples/events_processing.py
 
 # Mode pipeline complète
 python tests/test_full_pipeline.py

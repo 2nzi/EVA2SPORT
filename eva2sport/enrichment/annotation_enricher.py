@@ -33,7 +33,10 @@ class AnnotationEnricher:
         
         print("🎯 Enrichissement des annotations avec projections terrain...")
         
-        cam_params = project_config['calibration']['camera_parameters']
+        cam_params = self.get_camera_parameters(project_config)
+        if cam_params is None:
+            print("ℹ️ Pas de calibration caméra : projection terrain ignorée")
+            return project_data
         enriched_count = 0
         
         for frame_idx, annotations in project_data['annotations'].items():
@@ -61,7 +64,7 @@ class AnnotationEnricher:
         if 'annotations' not in project_data:
             project_data['annotations'] = {}
         
-        cam_params = project_config['calibration']['camera_parameters']
+        cam_params = self.get_camera_parameters(project_config)
         total_processed = 0
         
         # Traiter chaque frame de la propagation
@@ -89,6 +92,40 @@ class AnnotationEnricher:
         print(f"✅ {total_processed} annotations créées depuis la propagation")
         return project_data
     
+    @staticmethod
+    def get_camera_parameters(project_config: Dict[str, Any]) -> Optional[Dict]:
+        """Paramètres caméra si une calibration valide est fournie, sinon None"""
+        calibration = (project_config or {}).get('calibration') or {}
+        cam_params = calibration.get('camera_parameters')
+        if not cam_params or not cam_params.get('cam_params'):
+            return None
+        return cam_params
+
+    def add_frame_masks(self, project_data: Dict[str, Any], frame_idx: int,
+                        obj_ids: List[int], masks: List[np.ndarray],
+                        scores: Optional[List[Optional[float]]] = None,
+                        cam_params: Optional[Dict] = None,
+                        skip_empty: bool = True) -> int:
+        """
+        Ajoute les annotations d'une frame à partir de masques binaires
+        (utilisé en streaming par le tracking automatique pour limiter la mémoire)
+        """
+        frame_key = str(frame_idx)
+        frame_annotations = project_data['annotations'].setdefault(frame_key, [])
+        added = 0
+        for i, obj_id in enumerate(obj_ids):
+            mask = masks[i]
+            if skip_empty and not mask.any():
+                continue
+            annotation = self._create_mask_annotation(
+                obj_id=obj_id, mask_logits=mask, predictor=None, inference_state=None,
+                frame_idx=frame_idx, cam_params=cam_params)
+            if scores is not None and i < len(scores):
+                annotation['maskScore'] = scores[i]
+            frame_annotations.append(annotation)
+            added += 1
+        return added
+
     # ===== MÉTHODES AUXILIAIRES (SEULEMENT CELLES LIÉES À L'ENRICHISSEMENT) =====
     
     def _get_anchor_processed_index(self, project_data: Dict[str, Any], 
@@ -126,7 +163,7 @@ class AnnotationEnricher:
         if str(frame_idx) not in project_data['annotations']:
             project_data['annotations'][str(frame_idx)] = []
 
-        cam_params = project_config['calibration']['camera_parameters']
+        cam_params = self.get_camera_parameters(project_config)
 
         for i, obj_id in enumerate(obj_ids):
             annotation = self._create_mask_annotation(
@@ -144,8 +181,13 @@ class AnnotationEnricher:
                               cam_params: Dict) -> Dict:
         """Crée une annotation de masque complète"""
         
-        # Conversion en masque binaire
-        mask = (mask_logits > 0.0).cpu().numpy()
+        # Conversion en masque binaire (accepte logits torch, masque torch ou numpy)
+        if isinstance(mask_logits, np.ndarray):
+            mask = mask_logits.astype(bool) if mask_logits.dtype == bool else mask_logits > 0.0
+        elif mask_logits.dtype == torch.bool:
+            mask = mask_logits.cpu().numpy()
+        else:
+            mask = (mask_logits > 0.0).cpu().numpy()
         if mask.ndim == 3 and mask.shape[0] == 1:
             mask = np.squeeze(mask, axis=0)
 

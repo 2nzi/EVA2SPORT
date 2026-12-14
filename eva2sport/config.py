@@ -72,13 +72,29 @@ class Config:
             self.event_suffix = ""
             self.VIDEO_NAME_WITH_EVENT = video_name
         
-        # SAM2
-        self.SAM2_MODEL = "sam2.1_hiera_l"
-        self.SAM2_CHECKPOINT = "sam2.1_hiera_large.pt"
-        
+        # Device (avant SAM2 : la taille du modèle par défaut en dépend)
+        self._setup_device()
+
+        # SAM2 : 'tiny', 'small', 'base_plus' ou 'large'
+        # Par défaut : large sur GPU CUDA, tiny sinon (CPU / Apple)
+        default_size = "large" if self.device.type == "cuda" else "tiny"
+        self.set_sam2_model(kwargs.get('sam2_model', default_size))
+
+        # Tracking : 'manual' (prompts du fichier objects.json),
+        # 'auto' (YOLO détecte les joueurs, SAM2 garde l'identité) ou None (= auto si
+        # aucun fichier d'annotations n'est présent, manuel sinon)
+        self.TRACKING_MODE = kwargs.get('tracking_mode', None)
+        self.DETECTOR_WEIGHTS = kwargs.get('detector_weights', 'yolo11m.pt')
+        self.DETECTOR_CONFIDENCE = kwargs.get('detector_confidence', 0.35)
+        self.DETECTOR_IMAGE_SIZE = kwargs.get('detector_image_size', 1280)
+        self.DETECTOR_MIN_BOX_HEIGHT = kwargs.get('detector_min_box_height', 20)
+        self.IGNORE_REGIONS = kwargs.get('ignore_regions', None)
+        self.CHUNK_SIZE = kwargs.get('chunk_size', 30)
+        self.ASSIGN_TEAMS = kwargs.get('assign_teams', True)
+        self.MIN_TRACK_FRAMES = kwargs.get('min_track_frames', 3)
+
         # Setup
         self._setup_paths()
-        self._setup_device()
         
         # Créer les dossiers seulement si demandé
         if create_directories:
@@ -109,6 +125,36 @@ class Config:
         self.checkpoint_path = self.checkpoints_dir / self.SAM2_CHECKPOINT
         self.model_config_path = f"configs/sam2.1/{self.SAM2_MODEL}.yaml"
     
+    SAM2_MODELS = {
+        "tiny": ("sam2.1_hiera_t", "sam2.1_hiera_tiny.pt"),
+        "small": ("sam2.1_hiera_s", "sam2.1_hiera_small.pt"),
+        "base_plus": ("sam2.1_hiera_b+", "sam2.1_hiera_base_plus.pt"),
+        "large": ("sam2.1_hiera_l", "sam2.1_hiera_large.pt"),
+    }
+    SAM2_DOWNLOAD_URL = "https://dl.fbaipublicfiles.com/segment_anything_2/092824/"
+
+    def set_sam2_model(self, size: str) -> None:
+        """Sélectionne la taille du modèle SAM2 ('tiny', 'small', 'base_plus', 'large')"""
+        if size not in self.SAM2_MODELS:
+            raise ValueError(f"❌ Modèle SAM2 inconnu '{size}'. Choix: {list(self.SAM2_MODELS)}")
+        self.SAM2_SIZE = size
+        self.SAM2_MODEL, self.SAM2_CHECKPOINT = self.SAM2_MODELS[size]
+        if hasattr(self, 'checkpoints_dir'):
+            self.checkpoint_path = self.checkpoints_dir / self.SAM2_CHECKPOINT
+            self.model_config_path = f"configs/sam2.1/{self.SAM2_MODEL}.yaml"
+
+    @property
+    def sam2_checkpoint_url(self) -> str:
+        return self.SAM2_DOWNLOAD_URL + self.SAM2_CHECKPOINT
+
+    @property
+    def calib_path(self) -> Path:
+        return self.videos_dir / f"{self.VIDEO_NAME}_calib.json"
+
+    @property
+    def objects_path(self) -> Path:
+        return self.videos_dir / f"{self.VIDEO_NAME}_objects.json"
+
     def _setup_device(self):
         """Device automatique"""
         if torch.cuda.is_available():
@@ -134,11 +180,13 @@ class Config:
         if not self.video_path.exists():
             issues.append(f"Vidéo manquante: {self.video_path}")
         
-        if not self.config_path.exists():
-            issues.append(f"Config manquante: {self.config_path}")
+        has_annotations = self.objects_path.exists() or self.config_path.exists()
+        if self.TRACKING_MODE == 'manual' and not has_annotations:
+            issues.append(f"Annotations manquantes: {self.objects_path}")
         
         if not self.checkpoint_path.exists():
-            issues.append(f"Checkpoint manquant: {self.checkpoint_path}")
+            issues.append(f"Checkpoint manquant: {self.checkpoint_path} "
+                          f"(téléchargement: {self.sam2_checkpoint_url})")
         
         if issues:
             print("❌ Prérequis manquants:")
@@ -348,6 +396,8 @@ class Config:
         print(f"   🎬 Vidéo: {self.VIDEO_NAME}")
         print(f"   📁 Répertoire: {self.working_dir}")
         print(f"   🖥️ Device: {self.device}")
+        print(f"   🧠 SAM2: {self.SAM2_SIZE} ({self.SAM2_CHECKPOINT})")
+        print(f"   🎯 Tracking: {self.TRACKING_MODE or 'auto si pas d annotations'}")
         print(f"   ⏯️ Intervalle: {self.FRAME_INTERVAL}")
         
         if self.is_event_mode:

@@ -56,32 +56,59 @@ class EVA2SportPipeline:
         self.results = {}
     
     def load_project_config(self) -> Dict[str, Any]:
-        """Charge la configuration du projet depuis les JSONs (séparés ou non)"""
+        """
+        Charge la configuration du projet depuis les JSONs (séparés ou non)
+
+        Les fichiers sont tous optionnels en mode auto :
+          - ``<video>_calib.json``   : calibration caméra (projection terrain / minimap)
+          - ``<video>_objects.json`` : objets + clics initiaux (ballon, arbitre, joueurs précis)
+          - ``<video>_config.json``  : ancien format (les deux réunis)
+        """
         print("📄 Chargement de la configuration projet...")
 
-        # Chemins des nouveaux fichiers
-        calib_path = self.config.config_path.parent / f"{self.config.VIDEO_NAME}_calib.json"
-        objects_path = self.config.config_path.parent / f"{self.config.VIDEO_NAME}_objects.json"
+        project_config: Dict[str, Any] = {'calibration': None, 'objects': [], 'initial_annotations': []}
+        calib_path = self.config.calib_path
+        objects_path = self.config.objects_path
 
-        if calib_path.exists() and objects_path.exists():
-            # Nouveau format : deux fichiers
-            with open(calib_path, 'r', encoding='utf-8') as f:
-                calib_data = json.load(f)
-            with open(objects_path, 'r', encoding='utf-8') as f:
-                objects_data = json.load(f)
-            # Fusionne les deux dictionnaires (sans écraser)
-            self.project_config = {**calib_data, **objects_data}
-            print(f"✅ Config séparée chargée : calibration + {len(self.project_config.get('objects', []))} objets")
-        elif self.config.config_path.exists():
+        loaded = []
+        if self.config.config_path.exists() and not (calib_path.exists() or objects_path.exists()):
             # Ancien format : un seul fichier
             with open(self.config.config_path, 'r', encoding='utf-8') as f:
-                self.project_config = json.load(f)
-            print(f"✅ Config unique chargée : {len(self.project_config.get('objects', []))} objets")
+                project_config.update(json.load(f))
+            loaded.append(self.config.config_path.name)
         else:
-            raise FileNotFoundError("❌ Aucun fichier de configuration trouvé")
+            for path in (calib_path, objects_path):
+                if path.exists():
+                    with open(path, 'r', encoding='utf-8') as f:
+                        project_config.update(json.load(f))
+                    loaded.append(path.name)
 
+        project_config['objects'] = project_config.get('objects') or []
+        project_config['initial_annotations'] = project_config.get('initial_annotations') or []
+        self.project_config = project_config
+        self.tracking_mode = self._resolve_tracking_mode()
+
+        if self.tracking_mode == 'manual' and not project_config['initial_annotations']:
+            raise FileNotFoundError(
+                f"❌ Mode manuel : aucune annotation trouvée ({objects_path.name}). "
+                f"Utilisez tracking_mode='auto' pour détecter les joueurs automatiquement."
+            )
+
+        has_calib = self.enricher.get_camera_parameters(project_config) is not None
+        print(f"✅ Fichiers chargés: {loaded or 'aucun'}")
+        print(f"   🎯 Mode de tracking: {self.tracking_mode}")
+        print(f"   👥 Objets annotés manuellement: {len(project_config['objects'])}")
+        print(f"   📐 Calibration: {'oui' if has_calib else 'non (pas de projection terrain)'}")
         return self.project_config
-    
+
+    def _resolve_tracking_mode(self) -> str:
+        mode = self.config.TRACKING_MODE
+        if mode is None:
+            mode = 'manual' if self.project_config.get('initial_annotations') else 'auto'
+        if mode not in ('manual', 'auto'):
+            raise ValueError(f"❌ tracking_mode inconnu: {mode} (choix: 'manual', 'auto')")
+        return mode
+
     def extract_frames(self, force: bool = False, event_frame: int = None) -> int:
         """Extrait les frames de la vidéo"""
         # Utiliser la valeur de config si event_frame n'est pas fourni explicitement
@@ -100,6 +127,13 @@ class EVA2SportPipeline:
             
             print(f"event_frame demandé: {event_frame}")
             print("Frames des initial_annotations:", [ann.get('frame', 0) for ann in initial_annotations])
+
+            # Mode auto : pas besoin d'annotation, le segment est centré sur l'event
+            if reference_frame is None and getattr(self, 'tracking_mode', None) == 'auto':
+                if self.config.is_event_mode:
+                    reference_frame = self.config.event_frame
+                else:
+                    raise ValueError("❌ Mode segment sans annotation : donnez event_timestamp_seconds")
             
             if reference_frame is None:
                 print("❌ Aucune annotation valide trouvée dans l'intervalle de l'événement")
@@ -213,6 +247,136 @@ class EVA2SportPipeline:
         eva_logger.success(f"Propagation terminée: {total_annotations} annotations sur {len(project_data['annotations'])} frames")
         return project_data
     
+    # ------------------------------------------------------------------
+    # Tracking automatique YOLO + SAM2
+    # ------------------------------------------------------------------
+
+    def _manual_prompts(self):
+        """Convertit les clics de objects.json en prompts pour le tracker auto"""
+        import numpy as np
+        from .tracking.auto_tracker import ManualPrompt
+
+        obj_types = {o['obj_id']: o.get('obj_type', 'unknown') for o in self.project_config['objects']}
+        n_frames = self.config.extracted_frames_count
+        start = 0
+        if self.config.is_segment_mode or self.config.is_event_mode:
+            start = self.video_processor.get_segment_info(self.results['reference_frame'])['start_frame']
+
+        prompts = []
+        for frame_data in self.project_config['initial_annotations']:
+            idx = (frame_data.get('frame', 0) - start) // self.config.FRAME_INTERVAL
+            if not 0 <= idx < n_frames:
+                continue
+            for ann in frame_data.get('annotations', []):
+                pts = ann.get('points') or []
+                if not pts:
+                    continue
+                prompts.append(ManualPrompt(
+                    frame_idx=idx, obj_id=int(ann['obj_id']),
+                    obj_type=obj_types.get(ann['obj_id'], 'unknown'),
+                    points=np.array([[p['x'], p['y']] for p in pts], dtype=np.float32),
+                    labels=np.array([p.get('label', 1) for p in pts], dtype=np.int32),
+                ))
+        return prompts
+
+    def _resolve_detector_weights(self) -> str:
+        weights = Path(self.config.DETECTOR_WEIGHTS)
+        if weights.exists():
+            return str(weights)
+        # Nom de modèle Ultralytics : téléchargé (une fois) dans checkpoints/
+        return str(self.config.checkpoints_dir / weights.name)
+
+    def run_auto_tracking(self) -> Dict[str, Any]:
+        """
+        Tracking automatique : YOLO détecte les joueurs, SAM2 garde leur identité
+
+        Les clics éventuels de objects.json (ballon, arbitre...) sont suivis en plus.
+        """
+        from .detection import PlayerDetector
+        from .tracking.auto_tracker import AutoPlayerTracker
+        from .tracking.sam2_tracker import build_sam2_predictor
+        from .utils import eva_logger, gpu_optimizer
+
+        cfg = self.config
+        if not getattr(cfg, 'extracted_frames_count', 0):
+            raise ValueError("❌ Aucune frame extraite. Appelez extract_frames() d'abord")
+
+        predictor = build_sam2_predictor(cfg)
+        detector = PlayerDetector(
+            weights=self._resolve_detector_weights(),
+            confidence=cfg.DETECTOR_CONFIDENCE,
+            image_size=cfg.DETECTOR_IMAGE_SIZE,
+            min_box_height=cfg.DETECTOR_MIN_BOX_HEIGHT,
+            ignore_regions=cfg.IGNORE_REGIONS,
+        )
+        manual_prompts = self._manual_prompts()
+        memory = gpu_optimizer.optimize_sam2_memory_settings()
+
+        tracker = AutoPlayerTracker(
+            predictor, detector,
+            chunk_size=cfg.CHUNK_SIZE,
+            offload_video_to_cpu=memory.get('offload_video_to_cpu', True),
+            offload_state_to_cpu=memory.get('offload_state_to_cpu', False),
+        )
+        self.auto_tracker = tracker
+
+        cam_params = self.enricher.get_camera_parameters(self.project_config)
+        streamed = {'annotations': {}}
+
+        def on_frame(frame_idx, obj_ids, masks, scores):
+            self.enricher.add_frame_masks(streamed, frame_idx, obj_ids, masks, scores, cam_params)
+
+        tracks = tracker.track(cfg.frames_dir, on_frame, manual_prompts)
+
+        # Objets retenus : les manuels + les joueurs auto vus assez longtemps
+        valid = tracker.valid_tracks()
+        keep = {i: t for i, t in valid.items()
+                if t.source == 'manual' or t.frames_visible >= cfg.MIN_TRACK_FRAMES}
+        teams = tracker.assign_teams() if cfg.ASSIGN_TEAMS else {}
+        team_colors = getattr(tracker, 'team_colors', {})
+
+        manual_objects = {o['obj_id']: o for o in self.project_config['objects']}
+        objects, added_objects = [], []
+        for obj_id, t in sorted(keep.items()):
+            obj = dict(manual_objects.get(obj_id, {}))
+            obj.setdefault('obj_id', obj_id)
+            obj.setdefault('obj_type', t.obj_type)
+            obj['source'] = t.source
+            if obj.get('team') is None and obj_id in teams:
+                obj['team'] = teams[obj_id]
+                obj['team_color'] = team_colors.get(teams[obj_id])
+            objects.append(obj)
+            added_objects.append({'obj_id': obj_id, 'obj_type': obj['obj_type'], 'points_count': 0})
+        self.project_config['objects'] = objects
+
+        keep_ids = {str(i) for i in keep}
+        project_data = self.exporter.create_project_structure(self.project_config, added_objects)
+        project_data['annotations'] = {
+            f: [a for a in anns if a['objectId'] in keep_ids]
+            for f, anns in sorted(streamed['annotations'].items(), key=lambda kv: int(kv[0]))
+        }
+        project_data['metadata']['tracking'] = {
+            'mode': 'auto',
+            'detector': Path(detector.weights).name,
+            'sam2_model': cfg.SAM2_SIZE,
+            'chunk_size': tracker.chunk_size,
+            'stats': dict(tracker.stats),
+            'tracks_discarded_short': len(valid) - len(keep),
+        }
+
+        self.results['added_objects'] = added_objects
+        self.results['initial_annotations'] = []
+        self.project_data = project_data
+
+        total = sum(len(a) for a in project_data['annotations'].values())
+        eva_logger.success(
+            f"Tracking auto: {len(keep)} objets ({len(teams)} affectés à une équipe), "
+            f"{total} annotations sur {len(project_data['annotations'])} frames"
+        )
+        del predictor
+        gpu_optimizer.clear_cache()
+        return project_data
+
     def enrich_annotations(self) -> Dict[str, Any]:
         """Enrichit les annotations avec projections terrain et calculs"""
         print("🎯 Enrichissement des annotations...")
@@ -252,7 +416,7 @@ class EVA2SportPipeline:
         print(f"✅ Export terminé: {len(results_paths)} fichiers créés")
         return results_paths
     
-    def export_video(self, fps: int = 30, show_minimap: bool = True, 
+    def export_video(self, fps: Optional[float] = None, show_minimap: bool = True, 
                     cleanup_frames: bool = True, force_regenerate: bool = False,
                     minimap_config: Optional[Dict] = None,
                     preset: Optional[str] = None,
@@ -276,6 +440,14 @@ class EVA2SportPipeline:
         """
         
         print("🎬 Export vidéo avec annotations...")
+
+        # FPS par défaut : vitesse réelle (FPS source / intervalle d'extraction)
+        if fps is None:
+            fps = max(1, round(self.config.get_video_fps() / self.config.FRAME_INTERVAL))
+
+        # Pas de minimap sans calibration
+        if show_minimap and self.enricher.get_camera_parameters(self.project_config or {}) is None:
+            show_minimap = False
         
         # Créer l'exporteur vidéo avec preset ou configuration par défaut
         if preset:
@@ -357,13 +529,19 @@ class EVA2SportPipeline:
             eva_logger.step(2, 7, "Extraction des frames")
             self.extract_frames(force=force_extraction)
             
-            # Étape 3: Initialiser le tracking
-            eva_logger.step(3, 7, "Initialisation du tracking")
-            self.initialize_tracking()
-            
-            # Étape 4: Propagation du tracking
-            eva_logger.step(4, 7, "Propagation du tracking")
-            self.run_tracking_propagation()
+            if self.tracking_mode == 'auto':
+                # Étapes 3-4: Détection YOLO + tracking SAM2 par blocs
+                eva_logger.step(3, 7, "Tracking automatique YOLO + SAM2")
+                self.run_auto_tracking()
+                eva_logger.step(4, 7, "Tracking terminé")
+            else:
+                # Étape 3: Initialiser le tracking
+                eva_logger.step(3, 7, "Initialisation du tracking")
+                self.initialize_tracking()
+                
+                # Étape 4: Propagation du tracking
+                eva_logger.step(4, 7, "Propagation du tracking")
+                self.run_tracking_propagation()
             
             # Étape 5: Enrichissement
             eva_logger.step(5, 7, "Enrichissement des annotations")

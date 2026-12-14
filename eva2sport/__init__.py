@@ -13,6 +13,8 @@ Usage avancé:
 from .pipeline import EVA2SportPipeline
 from .config import Config
 from .export.multi_event_manager import MultiEventManager
+from .tracking.auto_tracker import AutoPlayerTracker
+from .detection import PlayerDetector
 from typing import Optional
 
 def create_pipeline(video_name: str, working_dir: str = None,
@@ -49,7 +51,7 @@ def create_pipeline(video_name: str, working_dir: str = None,
     )
 
 def track_video(video_name: str, working_dir: str = None, 
-                force_extraction: bool = False) -> dict:
+                force_extraction: bool = False, **kwargs) -> dict:
     """
     Mode ultra-simple : tracking complet en une ligne
     
@@ -57,6 +59,7 @@ def track_video(video_name: str, working_dir: str = None,
         video_name: Nom de la vidéo
         working_dir: Répertoire de travail
         force_extraction: Force ré-extraction frames
+        **kwargs: Options de configuration (tracking_mode='auto', sam2_model='large', ...)
     
     Returns:
         Dictionnaire avec résultats et chemins de fichiers
@@ -65,7 +68,7 @@ def track_video(video_name: str, working_dir: str = None,
         >>> results = eva2sport.track_video("match_football")
         >>> print(f"JSON créé: {results['export_paths']['json']}")
     """
-    pipeline = create_pipeline(video_name, working_dir)
+    pipeline = create_pipeline(video_name, working_dir, **kwargs)
     return pipeline.run_full_pipeline(force_extraction=force_extraction)
 
 def create_config(video_name: str, working_dir: str = None, **kwargs) -> Config:
@@ -106,6 +109,8 @@ __all__ = [
     # Classes principales (usage avancé)
     'EVA2SportPipeline',
     'Config',
+    'AutoPlayerTracker',
+    'PlayerDetector',
 ]
 
 # === MÉTADONNÉES ===
