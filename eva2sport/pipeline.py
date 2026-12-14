@@ -345,6 +345,9 @@ class EVA2SportPipeline:
             if obj.get('team') is None and obj_id in teams:
                 obj['team'] = teams[obj_id]
                 obj['team_color'] = team_colors.get(teams[obj_id])
+            elif obj_id in getattr(tracker, 'team_outliers', []):
+                # Couleur différente des deux équipes : arbitre, gardien...
+                obj.setdefault('role', 'other')
             objects.append(obj)
             added_objects.append({'obj_id': obj_id, 'obj_type': obj['obj_type'], 'points_count': 0})
         self.project_config['objects'] = objects

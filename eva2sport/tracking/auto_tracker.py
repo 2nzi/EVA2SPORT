@@ -67,8 +67,7 @@ class TrackInfo:
     merged_into: Optional[int] = None
     hist_sum: Optional[np.ndarray] = None
     hist_count: int = 0
-    color_sum: np.ndarray = field(default_factory=lambda: np.zeros(3, dtype=np.float64))
-    color_count: int = 0
+    color_samples: List[np.ndarray] = field(default_factory=list)
     frames_visible: int = 0
 
     @property
@@ -79,10 +78,11 @@ class TrackInfo:
         return h / (h.sum() + 1e-8)
 
     @property
-    def mean_color_bgr(self) -> Optional[np.ndarray]:
-        if self.color_count == 0:
+    def jersey_lab(self) -> Optional[np.ndarray]:
+        """Couleur Lab médiane du maillot sur toutes les observations"""
+        if not self.color_samples:
             return None
-        return self.color_sum / self.color_count
+        return np.median(np.array(self.color_samples), axis=0)
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +113,12 @@ def mask_iou(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def jersey_features(image_bgr: np.ndarray, mask: np.ndarray) -> Optional[Tuple[np.ndarray, np.ndarray]]:
-    """Histogramme HSV + couleur moyenne du haut du corps (maillot)"""
+    """
+    Descripteurs du maillot (haut du corps, pixels d'herbe exclus)
+
+    Returns:
+        (histogramme HSV normalisé, couleur Lab médiane) ou None
+    """
     box = mask_to_box(mask)
     if box is None:
         return None
@@ -123,16 +128,17 @@ def jersey_features(image_bgr: np.ndarray, mask: np.ndarray) -> Optional[Tuple[n
         return None
     # Zone du maillot : de 15% à 55% de la hauteur (évite tête et short/jambes)
     ty1, ty2 = y1 + int(0.15 * h), y1 + int(0.55 * h)
-    roi_mask = mask[ty1:ty2, x1:x2]
-    if roi_mask.sum() < 10:
-        return None
     roi = image_bgr[ty1:ty2, x1:x2]
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-    m8 = roi_mask.astype(np.uint8)
-    hist = cv2.calcHist([hsv], [0, 1, 2], m8, [12, 4, 4], [0, 180, 0, 256, 0, 256]).flatten()
+    grass = (hsv[..., 0] >= 35) & (hsv[..., 0] <= 85) & (hsv[..., 1] > 40)
+    keep = mask[ty1:ty2, x1:x2] & ~grass
+    if keep.sum() < 10:
+        return None
+    hist = cv2.calcHist([hsv], [0, 1, 2], keep.astype(np.uint8), [12, 4, 4],
+                        [0, 180, 0, 256, 0, 256]).flatten()
     hist = hist / (hist.sum() + 1e-8)
-    color = roi[roi_mask].mean(axis=0)
-    return hist.astype(np.float32), color
+    lab = np.median(cv2.cvtColor(roi, cv2.COLOR_BGR2LAB)[keep].astype(np.float32), axis=0)
+    return hist.astype(np.float32), lab
 
 
 def hist_distance(a: np.ndarray, b: np.ndarray) -> float:
@@ -255,16 +261,23 @@ class AutoPlayerTracker:
         return {i: t for i, t in self.tracks.items()
                 if t.merged_into is None and t.frames_visible >= min_visible_frames}
 
-    def assign_teams(self, n_teams: int = 2, min_samples: int = 3) -> Dict[int, int]:
+    def assign_teams(self, n_teams: int = 2, min_samples: int = 3,
+                     merge_ratio: float = 0.5) -> Dict[int, int]:
         """
-        Regroupe les joueurs en équipes par couleur de maillot (k-means)
+        Regroupe les joueurs en équipes par couleur de maillot
+
+        K-means sur la chrominance (a, b de l'espace Lab, insensible à l'ombre) avec
+        ``n_teams + 1`` groupes : les ``n_teams`` plus grands sont les équipes, le reste
+        (arbitre, gardien...) n'est affecté à aucune équipe. Un petit groupe très proche
+        d'une équipe (distance < ``merge_ratio`` × distance entre équipes) y est fusionné.
 
         Returns:
-            obj_id → numéro d'équipe (1..n_teams)
+            obj_id → numéro d'équipe (1..n_teams). ``self.team_outliers`` liste les autres.
         """
+        self.team_colors: Dict[int, str] = {}
+        self.team_outliers: List[int] = []
         players = [t for t in self.valid_tracks().values()
-                   if t.obj_type == "player" and t.appearance is not None
-                   and t.hist_count >= min_samples]
+                   if t.obj_type == "player" and len(t.color_samples) >= min_samples]
         if len(players) < n_teams * 2:
             return {}
         try:
@@ -273,20 +286,40 @@ class AutoPlayerTracker:
             eva_logger.warning("scikit-learn absent : pas de détection des équipes")
             return {}
 
-        # Couleur moyenne du maillot en Lab (plus robuste que l'histogramme pour 2 équipes)
-        colors = np.array([t.mean_color_bgr for t in players], dtype=np.uint8).reshape(-1, 1, 3)
-        lab = cv2.cvtColor(colors, cv2.COLOR_BGR2LAB).reshape(-1, 3).astype(np.float32)
-        km = KMeans(n_clusters=n_teams, n_init=10, random_state=0).fit(lab)
+        labs = np.array([t.jersey_lab for t in players], dtype=np.float32)
+        ab = labs[:, 1:]
+        k = n_teams + 1 if len(players) > n_teams * 2 else n_teams
+        k = max(1, min(k, len(np.unique(ab.round(1), axis=0))))
+        km = KMeans(n_clusters=k, n_init=10, random_state=0).fit(ab)
+        sizes = np.bincount(km.labels_, minlength=k)
+        order = list(np.argsort(-sizes))
+        team_clusters, extra = order[:n_teams], order[n_teams:]
+        centers = km.cluster_centers_
 
-        # Équipe 1 = la plus nombreuse
-        order = np.argsort(-np.bincount(km.labels_, minlength=n_teams))
-        remap = {int(c): rank + 1 for rank, c in enumerate(order)}
-        teams = {t.obj_id: remap[int(lbl)] for t, lbl in zip(players, km.labels_)}
-        self.team_colors = {}
-        for c, team in remap.items():
-            members = [t for t, lbl in zip(players, km.labels_) if lbl == c]
-            bgr = np.mean([t.mean_color_bgr for t in members], axis=0)
-            self.team_colors[team] = "#{:02x}{:02x}{:02x}".format(int(bgr[2]), int(bgr[1]), int(bgr[0]))
+        cluster_to_team = {int(c): rank + 1 for rank, c in enumerate(team_clusters)}
+        if n_teams >= 2:
+            team_dist = min(np.linalg.norm(centers[a] - centers[b])
+                            for i, a in enumerate(team_clusters) for b in team_clusters[i + 1:])
+            for c in extra:
+                dists = [np.linalg.norm(centers[c] - centers[t]) for t in team_clusters]
+                nearest = int(np.argmin(dists))
+                if dists[nearest] < merge_ratio * team_dist:
+                    cluster_to_team[int(c)] = nearest + 1
+
+        teams = {}
+        for t, lbl in zip(players, km.labels_):
+            team = cluster_to_team.get(int(lbl))
+            if team is None:
+                self.team_outliers.append(t.obj_id)
+            else:
+                teams[t.obj_id] = team
+
+        for team in range(1, n_teams + 1):
+            members = [lab for t, lab in zip(players, labs) if teams.get(t.obj_id) == team]
+            if members:
+                lab = np.median(members, axis=0).astype(np.uint8).reshape(1, 1, 3)
+                b, g, r = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR).reshape(3)
+                self.team_colors[team] = "#{:02x}{:02x}{:02x}".format(int(r), int(g), int(b))
         return teams
 
     # ------------------------------------------------------------ internals
@@ -413,8 +446,7 @@ class AutoPlayerTracker:
                                 hist, color = feats
                                 t.hist_sum = hist if t.hist_sum is None else t.hist_sum + hist
                                 t.hist_count += 1
-                                t.color_sum += color
-                                t.color_count += 1
+                                t.color_samples.append(color)
 
                 if fidx == n_local - 1:
                     last_masks = dict(zip(obj_ids, masks))

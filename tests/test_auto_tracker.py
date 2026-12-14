@@ -235,5 +235,19 @@ def test_teams_are_split_by_jersey_color(tmp_path):
     assert ids_by_color[0] != ids_by_color[1]
 
 
+def test_referee_is_not_assigned_to_a_team(tmp_path):
+    red, blue, yellow = (0, 0, 230), (230, 60, 0), (0, 220, 255)
+    colors = [red, blue] * 4 + [yellow]
+    players = [dict(color=c, x0=30 + 65 * i, y=80 + 20 * (i % 3), vx=0, visible=always)
+               for i, c in enumerate(colors)]
+    video = SyntheticVideo(12, players)
+    tracker, _ = run_tracker(tmp_path, video, chunk_size=6)
+    teams = tracker.assign_teams()
+    assert len(teams) == 8
+    assert len(tracker.team_outliers) == 1
+    referee = tracker.tracks[tracker.team_outliers[0]]
+    assert abs(referee.last_box[0] - (30 + 65 * 8)) < 2
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
