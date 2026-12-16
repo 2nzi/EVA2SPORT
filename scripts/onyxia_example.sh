@@ -3,8 +3,9 @@
 #
 #   bash scripts/onyxia_example.sh --test      # télécharge + essai sur 30 s
 #   bash scripts/onyxia_example.sh --full      # télécharge + les 3 minutes
+#   TRACKER=sam3 bash scripts/onyxia_example.sh --test   # même essai avec SAM 3
 #
-# Variables : VIDEO_URL, SECTION (défaut 10:00-13:00), NAME
+# Variables : VIDEO_URL, SECTION (défaut 10:00-13:00), NAME, TRACKER (sam2 ou sam3)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -65,8 +66,14 @@ MSG
     fi
 fi
 
+# TRACKER=sam3 : suivi avec SAM 3 (installer d'abord : bash scripts/setup_sam3.sh)
+TRACKER="${TRACKER:-sam2}"
+SUFFIX=""
+[[ "$TRACKER" != "sam2" ]] && SUFFIX="_${TRACKER}"
+export HF_HOME="${HF_HOME:-$HOME/work/.cache/huggingface}"
+
 case "$MODE" in
-    --test) $PY -m eva2sport run "$VIDEO" --out "outputs/${NAME}_30s" --camera moving --duration 30 ;;
-    --full) $PY -m eva2sport run "$VIDEO" --out "outputs/${NAME}" --camera moving ;;
+    --test) $PY -m eva2sport run "$VIDEO" --out "outputs/${NAME}_30s${SUFFIX}" --camera moving --duration 30 --tracker "$TRACKER" ;;
+    --full) $PY -m eva2sport run "$VIDEO" --out "outputs/${NAME}${SUFFIX}" --camera moving --tracker "$TRACKER" ;;
     *) echo "Usage: $0 [--test|--full]"; exit 1 ;;
 esac

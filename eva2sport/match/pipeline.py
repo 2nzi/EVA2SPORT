@@ -52,6 +52,9 @@ class MatchConfig:
     pitch_width: float = PITCH_WIDTH
     pitch_margin: float = 3.0                  # tolérance autour des lignes (m)
     # Tracking
+    tracker: str = "sam2"                      # 'sam2' (YOLO + SAM2 par blocs) ou 'sam3'
+    sam3_version: str = "sam3.1"               # 'sam3' ou 'sam3.1' (multi-objets plus rapide)
+    sam3_prompt: str = "soccer player"
     sam2_model: Optional[str] = None           # défaut : selon la mémoire du GPU (hardware.py)
     chunk_size: int = 40
     detector_weights: str = "yolo11m.pt"
@@ -213,21 +216,28 @@ class MatchPipeline:
         print(f"🖥️  {hw['name']} ({hw['vram_gb']} Go), précision "
               f"{str(hw['autocast_dtype']).replace('torch.', '') if hw['autocast_dtype'] else 'float32'}")
         self.hardware = {k: str(v) for k, v in hw.items()}
-        predictor = load_sam2_predictor(size, device)
-        weights = Path(cfg.detector_weights)
-        if not weights.exists():
-            weights = Path(__file__).resolve().parents[2] / "checkpoints" / weights.name
-        detector = PlayerDetector(weights=str(weights), confidence=cfg.detector_confidence,
-                                  image_size=cfg.detector_image_size, ignore_regions=cfg.ignore_regions)
-        memory = gpu_optimizer.optimize_sam2_memory_settings()
-        tracker = AutoPlayerTracker(
-            predictor, detector, chunk_size=cfg.chunk_size,
-            offload_video_to_cpu=memory.get("offload_video_to_cpu", True),
-            offload_state_to_cpu=memory.get("offload_state_to_cpu", False),
-            detection_filter=self._detection_filter(),
-            autocast_dtype=hw["autocast_dtype"],
-        )
-        self.sam2_size = size
+        if cfg.tracker == "sam3":
+            from ..tracking.sam3_tracker import Sam3PlayerTracker, load_sam3_predictor
+            print(f"🤖 SAM 3 ({cfg.sam3_version}), texte « {cfg.sam3_prompt} »")
+            predictor = load_sam3_predictor(cfg.sam3_version)
+            tracker = Sam3PlayerTracker(predictor, prompt=cfg.sam3_prompt)
+            self.sam2_size = None
+        else:
+            predictor = load_sam2_predictor(size, device)
+            weights = Path(cfg.detector_weights)
+            if not weights.exists():
+                weights = Path(__file__).resolve().parents[2] / "checkpoints" / weights.name
+            detector = PlayerDetector(weights=str(weights), confidence=cfg.detector_confidence,
+                                      image_size=cfg.detector_image_size, ignore_regions=cfg.ignore_regions)
+            memory = gpu_optimizer.optimize_sam2_memory_settings()
+            tracker = AutoPlayerTracker(
+                predictor, detector, chunk_size=cfg.chunk_size,
+                offload_video_to_cpu=memory.get("offload_video_to_cpu", True),
+                offload_state_to_cpu=memory.get("offload_state_to_cpu", False),
+                detection_filter=self._detection_filter(),
+                autocast_dtype=hw["autocast_dtype"],
+            )
+            self.sam2_size = size
 
         tracklets: Dict[int, Tracklet] = {}
         mask_file = open(self.out_dir / "masks.jsonl", "w") if cfg.save_masks else None

@@ -4,6 +4,7 @@ Ligne de commande EVA2SPORT
     eva2sport run match.mp4 --out outputs/match            # vidéo → tracking
     eva2sport run match.mp4 --calib ma_camera.json         # calibration fournie
     eva2sport run match.mp4 --start 600 --duration 300     # un extrait
+    eva2sport run match.mp4 --tracker sam3                 # suivi avec SAM 3
     eva2sport doctor                                       # vérifie l'installation
 """
 
@@ -24,6 +25,7 @@ def _cmd_run(args) -> int:
         calibration=args.calib, camera=args.camera, calib_samples=args.calib_samples,
         calib_every_s=args.calib_every, detect_cuts=args.detect_cuts,
         pitch_length=args.pitch_length, pitch_width=args.pitch_width,
+        tracker=args.tracker, sam3_version=args.sam3_version, sam3_prompt=args.sam3_prompt,
         sam2_model=args.sam2_model, chunk_size=args.chunk_size,
         detector_weights=args.detector, detector_confidence=args.confidence,
         ignore_regions=ignore, render_video=not args.no_video,
@@ -106,6 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Détecter les changements de plan (défaut : oui si --camera moving)")
     r.add_argument("--pitch-length", type=float, default=105.0)
     r.add_argument("--pitch-width", type=float, default=68.0)
+    r.add_argument("--tracker", choices=["sam2", "sam3"], default="sam2",
+                   help="Moteur de suivi : YOLO + SAM2 par blocs (défaut) ou SAM 3 (détection + suivi)")
+    r.add_argument("--sam3-version", choices=["sam3", "sam3.1"], default="sam3.1")
+    r.add_argument("--sam3-prompt", default="soccer player",
+                   help="Texte décrivant les objets à suivre avec SAM 3")
     r.add_argument("--sam2-model", choices=["tiny", "small", "base_plus", "large"])
     r.add_argument("--chunk-size", type=int, default=40)
     r.add_argument("--detector", default="yolo11m.pt")
