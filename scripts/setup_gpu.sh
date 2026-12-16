@@ -33,7 +33,9 @@ $PY -m pip install -q --upgrade pip wheel
 say "Installation d'EVA2SPORT et de ses dépendances (PyTorch CUDA inclus si absent)"
 $PY -m pip install -q -e .
 say "Installation de SAM2"
-SAM2_BUILD_CUDA=0 $PY -m pip install -q "sam-2 @ git+https://github.com/facebookresearch/sam2.git"
+# Sans isolation de build : sinon pip retélécharge PyTorch (~3 Go) juste pour construire SAM2
+$PY -m pip install -q setuptools
+SAM2_BUILD_CUDA=0 $PY -m pip install -q --no-build-isolation "sam-2 @ git+https://github.com/facebookresearch/sam2.git"
 
 # 2. Modèles : SAM2 (taille adaptée au GPU), YOLO11m, PnLCalib
 mkdir -p checkpoints

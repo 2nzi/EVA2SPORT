@@ -54,6 +54,11 @@ python -m pytest -q tests/                   # tests (CPU, sans modèles)
   dépôt dans `~/work/EVA2SPORT` (seul `~/work` est persistant), pas de `sudo`.
 - `match/hardware.py` choisit automatiquement : fp16 + SAM2 `base_plus` sur T4,
   ffmpeg de `imageio-ffmpeg` si absent du système.
+- Démarrage : `init.personalInit` = URL brute de `scripts/onyxia_init.sh`. Onyxia l'exécute
+  après le clone et avant VS Code (limite ~10 min, startupProbe) : il rend la main tout de
+  suite et lance `setup_gpu.sh` en arrière-plan (journal `~/work/eva2sport_setup.log`,
+  marqueur `~/work/.eva2sport_ready`). L'environnement Python de l'image n'est pas
+  persistant : les paquets sont réinstallés à chaque démarrage, les modèles restent dans `~/work`.
 - Vidéos : les déposer dans `~/work` ou les copier depuis le stockage S3 d'Onyxia
   (`mc cp s3/<bucket>/match.mp4 ~/work/videos/`).
 - Disque : ~0,1–0,2 Mo par image extraite (10 images/s) → ~1 Go pour 10 min de vidéo
