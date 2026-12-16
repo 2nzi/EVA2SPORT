@@ -79,3 +79,8 @@ uv.lock
 
 
 SAM_EVA2SPORT.ipynb
+# Code tiers (PnLCalib, GPL) cloné à l installation, et sorties
+third_party/
+outputs/
+data/videos/outputs/
+.venv-*/

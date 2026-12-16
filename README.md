@@ -19,6 +19,31 @@ https://github.com/user-attachments/assets/49f97043-2ef4-4dae-baa9-35fb35d7be2f
 
 
 
+## ⚡ Nouveau : du match au fichier de tracking en une commande
+
+```bash
+git clone https://github.com/2nzi/EVA2SPORT.git && cd EVA2SPORT
+bash scripts/setup_gpu.sh          # machine Linux avec GPU NVIDIA
+source .venv/bin/activate
+eva2sport run mon_match.mp4 --out outputs/mon_match
+```
+
+| Étape | Méthode |
+|---|---|
+| Détection des joueurs | YOLO11 |
+| Suivi sans perte d'identité | SAM2 (masques propagés image par image, ré-identification couleur + position) |
+| Calibration du terrain | PnLCalib (automatique) ou 4+ points cliqués une fois par caméra (`--calib`) |
+| Sortie | `tracking.jsonl` au format SkillCorner (10 images/s, mètres), CSV, métriques physiques |
+
+- Format des fichiers : [docs/OUTPUT_FORMAT.md](docs/OUTPUT_FORMAT.md)
+- Calcul de chaque métrique (distance, zones de vitesse, sprints) : [docs/METRICS.md](docs/METRICS.md)
+- Pas encore inclus : suivi du ballon, numéros de maillot, possession.
+
+Licences : EVA2SPORT est sous MIT. PnLCalib (GPL-3.0, poids CC BY 4.0) n'est pas inclus
+dans le dépôt : il est téléchargé à l'installation.
+
+<br>
+
 ## 🎬 Tutoriels
 
 Retrouver un **[tutoriel vidéo complet](docs/README.md)** complet : isntallation et utilisation colab et locale.

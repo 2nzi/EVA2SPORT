@@ -12,7 +12,7 @@ from ..config import Config
 from ..utils import eva_logger
 
 
-def ensure_sam2_checkpoint(config: Config, download: bool = True) -> Path:
+def ensure_sam2_checkpoint(config, download: bool = True) -> Path:
     """Vérifie la présence du checkpoint SAM2 et le télécharge si besoin"""
     path = Path(config.checkpoint_path)
     if path.exists():
@@ -37,22 +37,44 @@ def ensure_sam2_checkpoint(config: Config, download: bool = True) -> Path:
     return path
 
 
-def build_sam2_predictor(config: Config, verbose: bool = True):
-    """Construit le SAM2VideoPredictor correspondant à la configuration"""
+def load_sam2_predictor(size: str = "large", device=None, checkpoints_dir=None, verbose: bool = True):
+    """
+    Construit un SAM2VideoPredictor (checkpoint téléchargé si absent)
+
+    Args:
+        size: 'tiny', 'small', 'base_plus' ou 'large'
+        device: 'cuda', 'cpu'... (auto si None)
+        checkpoints_dir: dossier des checkpoints (défaut: <projet>/checkpoints)
+    """
     try:
         from sam2.build_sam import build_sam2_video_predictor
     except ImportError:
         raise ImportError("❌ SAM2 non installé. Installez-le avec: "
                           "pip install 'sam-2 @ git+https://github.com/facebookresearch/sam2.git'")
-    ensure_sam2_checkpoint(config)
+    import os
+    from types import SimpleNamespace
+    if size not in Config.SAM2_MODELS:
+        raise ValueError(f"❌ Modèle SAM2 inconnu '{size}'. Choix: {list(Config.SAM2_MODELS)}")
+    device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    checkpoints_dir = Path(checkpoints_dir or os.environ.get(
+        "EVA2SPORT_CHECKPOINTS", Path(__file__).resolve().parents[2] / "checkpoints"))
+    model_name, ckpt_name = Config.SAM2_MODELS[size]
+    spec = SimpleNamespace(checkpoint_path=checkpoints_dir / ckpt_name,
+                           sam2_checkpoint_url=Config.SAM2_DOWNLOAD_URL + ckpt_name)
+    ensure_sam2_checkpoint(spec)
     if verbose:
-        print(f"🤖 SAM2 {config.SAM2_SIZE} sur {config.device} ({config.checkpoint_path.name})")
+        print(f"🤖 SAM2 {size} sur {device} ({ckpt_name})")
     predictor = build_sam2_video_predictor(
-        config_file=config.model_config_path,
-        ckpt_path=str(config.checkpoint_path),
-        device=config.device,
+        config_file=f"configs/sam2.1/{model_name}.yaml",
+        ckpt_path=str(spec.checkpoint_path),
+        device=device,
     )
     return predictor.float()
+
+
+def build_sam2_predictor(config: Config, verbose: bool = True):
+    """Construit le SAM2VideoPredictor correspondant à une ``Config`` EVA2SPORT"""
+    return load_sam2_predictor(config.SAM2_SIZE, config.device, config.checkpoints_dir, verbose)
 
 
 class SAM2Tracker:

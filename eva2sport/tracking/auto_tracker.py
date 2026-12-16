@@ -169,6 +169,8 @@ class AutoPlayerTracker:
                  offload_video_to_cpu: bool = True,
                  offload_state_to_cpu: bool = False,
                  start_obj_id: int = 1,
+                 detection_filter: Optional[Callable[[List[Detection], int], List[Detection]]] = None,
+                 autocast_dtype: Optional[torch.dtype] = None,
                  verbose: bool = True):
         """
         Args:
@@ -185,6 +187,9 @@ class AutoPlayerTracker:
             reid_max_hist_distance: Distance d'apparence max (Bhattacharyya) pour une ré-identification
             appearance_every: Fréquence (frames) de mise à jour des descripteurs d'apparence
             start_obj_id: Premier ID attribué aux joueurs détectés automatiquement
+            detection_filter: Filtre optionnel ``(détections, frame_idx) -> détections``
+                (ex: ne garder que les personnes sur le terrain grâce à la calibration)
+            autocast_dtype: Précision réduite pour SAM2 sur GPU (ex: ``torch.bfloat16``)
         """
         self.predictor = predictor
         self.detector = detector
@@ -200,6 +205,8 @@ class AutoPlayerTracker:
         self.offload_video_to_cpu = offload_video_to_cpu
         self.offload_state_to_cpu = offload_state_to_cpu
         self.verbose = verbose
+        self.detection_filter = detection_filter
+        self.autocast_dtype = autocast_dtype
 
         self.tracks: Dict[int, TrackInfo] = {}
         self.next_id = start_obj_id
@@ -244,8 +251,9 @@ class AutoPlayerTracker:
                 is_last = ci == n_chunks - 1
                 if is_last:
                     end = num_frames - 1
-                self._process_chunk(frames, start, end, is_last, on_frame,
-                                    manual_prompts, tmp_root, ci, n_chunks)
+                with self._autocast():
+                    self._process_chunk(frames, start, end, is_last, on_frame,
+                                        manual_prompts, tmp_root, ci, n_chunks)
         finally:
             shutil.rmtree(tmp_root, ignore_errors=True)
 
@@ -328,6 +336,13 @@ class AutoPlayerTracker:
         if self.verbose:
             eva_logger.info(msg)
 
+    def _autocast(self):
+        import contextlib
+        device = getattr(self.predictor, "device", None)
+        if self.autocast_dtype is not None and device is not None and torch.device(device).type == "cuda":
+            return torch.autocast("cuda", dtype=self.autocast_dtype)
+        return contextlib.nullcontext()
+
     def _new_track(self, obj_type: str, frame_idx: int, source: str = "auto",
                    obj_id: Optional[int] = None) -> TrackInfo:
         if obj_id is None:
@@ -399,6 +414,8 @@ class AutoPlayerTracker:
         n_new, n_reid = 0, 0
         if self.detector is not None:
             detections = self.detector.detect(first_img)
+            if self.detection_filter is not None:
+                detections = self.detection_filter(detections, start)
             carried_boxes = {i: mask_to_box(t.last_mask) for i, t in carried.items()}
             union = np.zeros((img_h, img_w), dtype=bool)
             for t in carried.values():
@@ -430,6 +447,7 @@ class AutoPlayerTracker:
                     state, start_frame_idx=0, max_frame_num_to_track=n_local, reverse=False):
                 global_idx = start + fidx
                 masks = [(mask_logits[i] > 0.0).squeeze(0).cpu().numpy() for i in range(len(obj_ids))]
+                masks = [m.astype(bool) for m in masks]
                 obj_ids = [int(o) for o in obj_ids]
 
                 need_appearance = (fidx % self.appearance_every == 0)

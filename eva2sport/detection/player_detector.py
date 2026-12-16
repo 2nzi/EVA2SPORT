@@ -87,6 +87,11 @@ class PlayerDetector:
                 regions.append(r)
         return regions
 
+    def _use_half(self) -> bool:
+        """Demi-précision sur GPU (2× plus rapide sur T4, sans perte notable)"""
+        import torch
+        return torch.cuda.is_available() and (self.device is None or "cpu" not in str(self.device))
+
     def detect(self, image_bgr: np.ndarray, classes: Sequence[int] = (COCO_PERSON,)) -> List[Detection]:
         """Détecte les objets d'une image BGR (format OpenCV)"""
         h, w = image_bgr.shape[:2]
@@ -94,6 +99,8 @@ class PlayerDetector:
                       conf=self.confidence, verbose=False)
         if self.device is not None:
             kwargs["device"] = self.device
+        if self._use_half():
+            kwargs["half"] = True
         result = self.model.predict(image_bgr, **kwargs)[0]
 
         regions = self._resolve_regions(w, h)
