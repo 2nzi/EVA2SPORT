@@ -60,7 +60,9 @@ python -m pytest -q tests/                   # tests (CPU, sans modèles)
   marqueur `~/work/.eva2sport_ready`). L'environnement Python de l'image n'est pas
   persistant : les paquets sont réinstallés à chaque démarrage, les modèles restent dans `~/work`.
 - Vidéos : les déposer dans `~/work` ou les copier depuis le stockage S3 d'Onyxia
-  (`mc cp s3/<bucket>/match.mp4 ~/work/videos/`).
+  (`mc cp s3/<bucket>/match.mp4 ~/work/videos/`). Attention : `mc` est absent du service
+  `vscode-pytorch-gpu`. En revanche, `scripts/onyxia_example.sh` télécharge bien depuis
+  YouTube grâce à deno (vérifié le 16/12/2026).
 - Disque : ~0,1–0,2 Mo par image extraite (10 images/s) → ~1 Go pour 10 min de vidéo
   1080p ; les images sont supprimées à la fin sauf `--keep-frames`.
 - Les résultats de l'utilisateur reviennent par copier-coller ou via un commit : Claude

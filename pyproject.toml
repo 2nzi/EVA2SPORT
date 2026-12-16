@@ -46,7 +46,12 @@ dependencies = [
     "ultralytics>=8.3.0",     # YOLO11 : détection des joueurs (mode auto)
     "supervision>=0.20.0",
     "pycocotools>=2.0.6",
-    
+
+    # Calibration du terrain : dépendances de PnLCalib (cloné dans third_party/)
+    "shapely>=2.0.0",
+    "sympy>=1.12",
+    "lsq-ellipse>=2.2.1",
+
     # ML & AI
     "transformers>=4.30.0",
     "huggingface-hub>=0.15.0",

@@ -60,8 +60,9 @@ def _cmd_doctor(args) -> int:
         return f"installé, modèles: {', '.join(found) or 'aucun (téléchargés au 1er lancement)'}"
 
     def pnl_info():
-        from .calibration.pnlcalib import ensure_pnlcalib
+        from .calibration.pnlcalib import PnLCalibrator, ensure_pnlcalib
         repo, *weights = ensure_pnlcalib()
+        PnLCalibrator._import_pnlcalib(repo)  # échoue si une dépendance de PnLCalib manque
         return f"code {repo}, poids {', '.join(Path(w).name for w in weights)}"
 
     check("PyTorch", torch_info)
