@@ -45,6 +45,10 @@ python -m pytest -q tests/                   # tests (CPU, sans modèles)
   `CalibrationTrack` n'interpole pas d'un plan à l'autre. Un joueur hors champ plus de
   10 s reçoit un nouvel identifiant (pas encore de ré-identification par numéro).
 - Sur CPU SAM2 est inutilisable au-delà de quelques secondes (≈ 1 min/image avec 20 joueurs).
+- Ne jamais conseiller `pip install -e .` seul sur un serveur : ultralytics réinstalle
+  `opencv-python`, qui exige `libGL.so.1` (absente sans sudo). Passer par
+  `scripts/setup_gpu.sh`, ou réinstaller ensuite `opencv-python-headless` avec
+  `--force-reinstall --no-deps` (c'est ce que fait `onyxia_example.sh` si `import cv2` échoue).
 - PnLCalib a des paquets `utils`/`model` au premier niveau : l'import est isolé dans
   `pnlcalib.py`, ne pas l'ajouter au `sys.path` global.
 

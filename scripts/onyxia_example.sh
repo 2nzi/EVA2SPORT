@@ -15,6 +15,14 @@ MODE="${1:---test}"
 VIDEO="${HOME}/work/videos/${NAME}.mp4"
 PY="${PYTHON:-python}"
 
+# Un `pip install` (ultralytics) peut remettre opencv-python, qui exige libGL (absente
+# sans sudo) : on revient alors à la version sans interface graphique
+if ! $PY -c "import cv2" 2>/dev/null; then
+    echo "🔧 OpenCV : remplacement par opencv-python-headless (libGL absente)"
+    $PY -m pip uninstall -y -q opencv-python opencv-contrib-python opencv-contrib-python-headless 2>/dev/null || true
+    $PY -m pip install -q --force-reinstall --no-deps "opencv-python-headless>=4.10.0"
+fi
+
 mkdir -p "$(dirname "$VIDEO")"
 if [[ ! -s "$VIDEO" ]]; then
     # yt-dlp a besoin d'un moteur JavaScript (deno) pour les liens YouTube, sinon 403
