@@ -37,6 +37,12 @@ say "Installation de SAM2"
 $PY -m pip install -q setuptools
 SAM2_BUILD_CUDA=0 $PY -m pip install -q --no-build-isolation "sam-2 @ git+https://github.com/facebookresearch/sam2.git"
 
+# OpenCV sans interface graphique : ultralytics tire opencv-python, qui exige libGL
+# (absente des serveurs sans écran et impossible à installer sans sudo)
+$PY -m pip uninstall -y -q opencv-python opencv-contrib-python opencv-contrib-python-headless 2>/dev/null || true
+$PY -m pip install -q --force-reinstall --no-deps "opencv-python-headless>=4.10.0"
+$PY -c "import cv2; print('OpenCV', cv2.__version__)"
+
 # 2. Modèles : SAM2 (taille adaptée au GPU), YOLO11m, PnLCalib
 mkdir -p checkpoints
 say "Téléchargement des modèles"
