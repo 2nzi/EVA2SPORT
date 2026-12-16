@@ -17,12 +17,44 @@ PY="${PYTHON:-python}"
 
 mkdir -p "$(dirname "$VIDEO")"
 if [[ ! -s "$VIDEO" ]]; then
-    $PY -m pip install -q -U yt-dlp
+    # yt-dlp a besoin d'un moteur JavaScript (deno) pour les liens YouTube, sinon 403
+    $PY -m pip install -q -U "yt-dlp[default]" deno
+    DENO="$(command -v deno || true)"
+    if [[ -z "$DENO" ]]; then
+        DENO="$($PY - <<'PYEOF'
+import os, sysconfig, glob
+for d in (sysconfig.get_path("scripts"), os.path.expanduser("~/.local/bin")):
+    hits = glob.glob(os.path.join(d, "deno"))
+    if hits:
+        print(hits[0]); break
+PYEOF
+)"
+    fi
+    JS=()
+    if [[ -n "$DENO" ]]; then
+        JS=(--js-runtimes "deno:$DENO")
+        echo "JavaScript : $DENO"
+    else
+        echo "⚠️  deno introuvable : YouTube risque de refuser le téléchargement (403)"
+    fi
     FFMPEG="$($PY -c 'from eva2sport.match.hardware import ffmpeg_exe; print(ffmpeg_exe())')"
     echo "⬇️  Téléchargement de $VIDEO_URL ($SECTION)"
-    $PY -m yt_dlp -f "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080]" \
-        --download-sections "*${SECTION}" --ffmpeg-location "$FFMPEG" \
-        --merge-output-format mp4 -o "$VIDEO" "$VIDEO_URL"
+    # H.264 (avc1) de préférence : décodé partout, contrairement à l'AV1
+    if ! $PY -m yt_dlp "${JS[@]}" \
+        -f "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]" \
+        --download-sections "*${SECTION}" --force-keyframes-at-cuts \
+        --ffmpeg-location "$FFMPEG" --merge-output-format mp4 \
+        --retries 5 --fragment-retries 5 -o "$VIDEO" "$VIDEO_URL"; then
+        rm -f "$VIDEO" "$VIDEO".part*
+        cat <<MSG
+
+❌ YouTube refuse le téléchargement depuis ce serveur.
+   Solution : téléchargez l'extrait sur votre ordinateur, puis glissez-le dans VS Code
+   (dossier ~/work/videos/) sous le nom ${NAME}.mp4, et relancez :
+       bash scripts/onyxia_example.sh $MODE
+MSG
+        exit 1
+    fi
 fi
 
 case "$MODE" in
