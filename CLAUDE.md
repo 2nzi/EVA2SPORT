@@ -40,6 +40,10 @@ python -m pytest -q tests/                   # tests (CPU, sans modèles)
 - PnLCalib est entraîné sur des images TV : sur une caméra amateur (grand angle, derrière
   le but, en hauteur) il échoue souvent. `is_plausible()` rejette les résultats absurdes ;
   il faut alors une calibration par points (`--calib`, ≥ 4 points image ↔ terrain).
+- Caméra mobile (`--camera moving`) : `match/shots.py` détecte les changements de plan,
+  `plan_chunks` ne fait jamais traverser un bloc SAM2 à travers une coupure, et
+  `CalibrationTrack` n'interpole pas d'un plan à l'autre. Un joueur hors champ plus de
+  10 s reçoit un nouvel identifiant (pas encore de ré-identification par numéro).
 - Sur CPU SAM2 est inutilisable au-delà de quelques secondes (≈ 1 min/image avec 20 joueurs).
 - PnLCalib a des paquets `utils`/`model` au premier niveau : l'import est isolé dans
   `pnlcalib.py`, ne pas l'ajouter au `sys.path` global.

@@ -40,6 +40,7 @@ def draw_pitch(length: float, width: float, scale: float = 4.0, pad: int = 10) -
 def render_tracking_video(frames_dir: Path, players: List[PlayerTrack], out_path: Path, fps: float,
                           pitch_length: float = 105.0, pitch_width: float = 68.0,
                           calibration=None, max_width: int = 1920) -> Optional[Path]:
+    """``calibration`` : une calibration fixe, ou une fonction image → calibration (caméra mobile)"""
     frames = sorted(Path(frames_dir).glob("*.jpg"), key=lambda p: int(p.stem))
     if not frames:
         return None
@@ -63,18 +64,23 @@ def render_tracking_video(frames_dir: Path, players: List[PlayerTrack], out_path
                           int((10 + (y + pitch_width / 2) * 4) * mm_scale))
 
     # Lignes du terrain projetées dans l'image (contrôle de calibration)
-    overlay_lines = []
-    if calibration is not None:
-        L, Wd = pitch_length / 2, pitch_width / 2
-        segs = [((-L, -Wd), (L, -Wd)), ((L, -Wd), (L, Wd)), ((L, Wd), (-L, Wd)), ((-L, Wd), (-L, -Wd)),
-                ((0, -Wd), (0, Wd))]
-        for s in (-1, 1):
-            x0, x1 = s * L, s * (L - 16.5)
-            segs += [((x0, -20.16), (x1, -20.16)), ((x1, -20.16), (x1, 20.16)), ((x1, 20.16), (x0, 20.16))]
-        for a, b in segs:
-            pts = np.linspace(a, b, 40)
-            img = calibration.pitch_to_image(pts)
-            overlay_lines.append(img)
+    L, Wd = pitch_length / 2, pitch_width / 2
+    segs = [((-L, -Wd), (L, -Wd)), ((L, -Wd), (L, Wd)), ((L, Wd), (-L, Wd)), ((-L, Wd), (-L, -Wd)),
+            ((0, -Wd), (0, Wd))]
+    for s in (-1, 1):
+        x0, x1 = s * L, s * (L - 16.5)
+        segs += [((x0, -20.16), (x1, -20.16)), ((x1, -20.16), (x1, 20.16)), ((x1, 20.16), (x0, 20.16))]
+    seg_pts = [np.linspace(a, b, 40) for a, b in segs]
+    circle = np.stack([9.15 * np.cos(np.linspace(0, 2 * np.pi, 60)),
+                       9.15 * np.sin(np.linspace(0, 2 * np.pi, 60))], axis=1)
+    seg_pts.append(circle)
+    if calibration is not None and not callable(calibration):
+        static = calibration
+        calibration = lambda _f: static
+
+    def pitch_lines(frame_idx):
+        cal = calibration(frame_idx) if calibration is not None else None
+        return [] if cal is None else [cal.pitch_to_image(p) for p in seg_pts]
 
     out_path = Path(out_path)
     try:
@@ -94,7 +100,7 @@ def render_tracking_video(frames_dir: Path, players: List[PlayerTrack], out_path
 
     for i, fp in enumerate(frames):
         img = cv2.imread(str(fp))
-        for poly in overlay_lines:
+        for poly in pitch_lines(i):
             ok = ~np.isnan(poly).any(axis=1)
             pts = poly[ok]
             if len(pts) > 1 and np.abs(pts).max() < 1e5:

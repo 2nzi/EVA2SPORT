@@ -151,6 +151,31 @@ def hist_distance(a: np.ndarray, b: np.ndarray) -> float:
 # Tracker
 # ---------------------------------------------------------------------------
 
+def plan_chunks(num_frames: int, chunk_size: int, shot_cuts: Sequence[int] = ()) -> List[tuple]:
+    """
+    Découpe la vidéo en blocs SAM2 : (début, fin, émet_dernière_frame, nouveau_plan)
+
+    Dans un même plan, deux blocs consécutifs partagent une frame (la dernière du
+    premier = la première du suivant, émise par le suivant). Un changement de plan
+    termine le bloc en cours, sans recouvrement.
+    """
+    bounds = sorted({0, *[c for c in shot_cuts if 0 < c < num_frames]}) + [num_frames]
+    chunks = []
+    for si in range(len(bounds) - 1):
+        seg_start, seg_end = bounds[si], bounds[si + 1] - 1
+        start, first = seg_start, True
+        while True:
+            end = min(start + chunk_size - 1, seg_end)
+            last_of_seg = end >= seg_end - 1    # pas de bloc final d'une seule frame
+            if last_of_seg:
+                end = seg_end
+            chunks.append((start, end, last_of_seg, first and si > 0))
+            if last_of_seg:
+                break
+            start, first = end, False
+    return chunks
+
+
 class AutoPlayerTracker:
     """Tracking multi-joueurs YOLO + SAM2 par blocs"""
 
@@ -218,7 +243,8 @@ class AutoPlayerTracker:
     def track(self,
               frames_dir: Path,
               on_frame: FrameCallback,
-              manual_prompts: Sequence[ManualPrompt] = ()) -> Dict[int, TrackInfo]:
+              manual_prompts: Sequence[ManualPrompt] = (),
+              shot_cuts: Sequence[int] = ()) -> Dict[int, TrackInfo]:
         """
         Suit les joueurs sur toutes les frames de ``frames_dir``
 
@@ -226,6 +252,9 @@ class AutoPlayerTracker:
             frames_dir: Dossier des frames extraites (``00000.jpg``, ``00001.jpg``...)
             on_frame: Callback appelé une fois par frame, dans l'ordre
             manual_prompts: Prompts manuels optionnels (ballon, arbitre, joueurs précis...)
+            shot_cuts: Frames où commence un nouveau plan (montage TV, ralenti) : le suivi
+                repart de zéro (pas de masque reporté ni de ré-identification par position
+                image, qui n'ont plus de sens d'un plan à l'autre)
 
         Returns:
             Dictionnaire des objets suivis (obj_id → TrackInfo)
@@ -238,22 +267,21 @@ class AutoPlayerTracker:
         for p in manual_prompts:
             self.next_id = max(self.next_id, p.obj_id + 1)
 
-        starts = list(range(0, max(1, num_frames - 1), self.chunk_size - 1)) or [0]
-        n_chunks = len(starts)
+        chunks = plan_chunks(num_frames, self.chunk_size, shot_cuts)
+        n_chunks = len(chunks)
         eva_logger.tracking(
             f"Tracking auto YOLO+SAM2: {num_frames} frames, {n_chunks} blocs de {self.chunk_size} frames"
+            + (f", {len(shot_cuts)} changements de plan" if shot_cuts else "")
         )
 
         tmp_root = Path(tempfile.mkdtemp(prefix="eva2sport_chunks_"))
         try:
-            for ci, start in enumerate(starts):
-                end = min(start + self.chunk_size - 1, num_frames - 1)
-                is_last = ci == n_chunks - 1
-                if is_last:
-                    end = num_frames - 1
+            for ci, (start, end, emit_last, fresh) in enumerate(chunks):
+                if fresh:
+                    self._forget_positions()
                 with self._autocast():
-                    self._process_chunk(frames, start, end, is_last, on_frame,
-                                        manual_prompts, tmp_root, ci, n_chunks)
+                    self._process_chunk(frames, start, end, emit_last, on_frame,
+                                        manual_prompts, tmp_root, ci, n_chunks, allow_reid=not fresh)
         finally:
             shutil.rmtree(tmp_root, ignore_errors=True)
 
@@ -343,6 +371,15 @@ class AutoPlayerTracker:
             return torch.autocast("cuda", dtype=self.autocast_dtype)
         return contextlib.nullcontext()
 
+    def _forget_positions(self) -> None:
+        """Changement de plan : tous les objets sont perdus (leur position image ne vaut plus)"""
+        for t in self.tracks.values():
+            if not t.lost and t.merged_into is None:
+                self.stats["lost_events"] += 1
+            t.lost = True
+            t.last_mask = None
+        self.stats["shot_cuts"] = self.stats.get("shot_cuts", 0) + 1
+
     def _new_track(self, obj_type: str, frame_idx: int, source: str = "auto",
                    obj_id: Optional[int] = None) -> TrackInfo:
         if obj_id is None:
@@ -375,7 +412,7 @@ class AutoPlayerTracker:
 
     def _process_chunk(self, frames: List[Path], start: int, end: int, is_last: bool,
                        on_frame: FrameCallback, manual_prompts: Sequence[ManualPrompt],
-                       tmp_root: Path, ci: int, n_chunks: int) -> None:
+                       tmp_root: Path, ci: int, n_chunks: int, allow_reid: bool = True) -> None:
         n_local = end - start + 1
         chunk_dir = tmp_root / f"chunk_{ci:04d}"
         chunk_dir.mkdir()
@@ -423,7 +460,8 @@ class AutoPlayerTracker:
             prompt_points = [pt for p in chunk_prompts if p.frame_idx == start for pt in p.points]
 
             for det in self._unmatched_detections(detections, carried_boxes, union, prompt_points):
-                reid = self._reidentify(det, first_img, start, diag, exclude=set(added))
+                reid = (self._reidentify(det, first_img, start, diag, exclude=set(added))
+                        if allow_reid else None)
                 if reid is not None:
                     t = self.tracks[reid]
                     t.lost = False

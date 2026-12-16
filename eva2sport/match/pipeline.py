@@ -45,7 +45,8 @@ class MatchConfig:
     calibration: Optional[str] = None          # fichier JSON (cam_params ou points)
     camera: str = "static"                     # 'static', 'moving' ou 'none'
     calib_samples: int = 12                    # caméra fixe : images essayées
-    calib_every_s: float = 1.0                 # caméra mobile : intervalle des images clés
+    calib_every_s: float = 0.5                 # caméra mobile : intervalle des images clés
+    detect_cuts: Optional[bool] = None         # changements de plan (défaut : si caméra mobile)
     pnlcalib_weights: Sequence[str] = ("SV_kp", "SV_lines")
     pitch_length: float = PITCH_LENGTH
     pitch_width: float = PITCH_WIDTH
@@ -116,6 +117,7 @@ class MatchPipeline:
         self.calibration: Optional[PitchCalibration] = None
         self.calibration_track = None
         self.calibration_report: Optional[dict] = None
+        self.shot_cuts: List[int] = []
 
     # ------------------------------------------------------------------ utils
 
@@ -137,6 +139,9 @@ class MatchPipeline:
     def calibrate(self, frames: List[Path]) -> None:
         cfg = self.cfg
         if cfg.calibration:
+            if cfg.camera == "moving":
+                print("⚠️  --calib donne une calibration fixe : elle ne suit pas une caméra qui bouge. "
+                      "Retirez --calib pour la calibration automatique image par image.")
             self.calibration = load_calibration(cfg.calibration)
             self.calibration_report = {"mode": "file", "source": cfg.calibration,
                                        "rep_err": self.calibration.rep_err}
@@ -155,9 +160,15 @@ class MatchPipeline:
         loader = lambda i: cv2.imread(str(frames[i]))
         if cfg.camera == "moving":
             step = max(1, int(round(cfg.calib_every_s * cfg.fps)))
-            idx = list(range(0, len(frames), step))
-            track, report = calibrate_moving_camera(loader, idx, calibrator, max_gap=2 * step)
+            idx = set(range(0, len(frames), step)) | {len(frames) - 1}
+            for c in self.shot_cuts:                  # chaque plan a ses propres images clés
+                idx |= {c, c - 1}
+            track, report = calibrate_moving_camera(loader, sorted(i for i in idx if i >= 0), calibrator,
+                                                    max_gap=2 * step, shot_cuts=self.shot_cuts)
             self.calibration_track = track
+            if track is not None:
+                with open(self.out_dir / "calibration_keyframes.json", "w", encoding="utf-8") as f:
+                    json.dump(track.to_dict(), f)
         else:
             idx = sorted(set(np.linspace(0, len(frames) - 1, min(cfg.calib_samples, len(frames))).astype(int)))
             calib, report = calibrate_static_camera(loader, idx, calibrator)
@@ -239,7 +250,7 @@ class MatchPipeline:
             if mask_file is not None:
                 mask_file.write(json.dumps({"frame": frame_idx, "masks": rles}) + "\n")
 
-        tracker.track(self.frames_dir, on_frame)
+        tracker.track(self.frames_dir, on_frame, shot_cuts=self.shot_cuts)
         if mask_file is not None:
             mask_file.close()
 
@@ -361,6 +372,16 @@ class MatchPipeline:
         self._tick("extraction", t0)
         print(f"   🖼️  {len(frames)} images à {cfg.fps} fps")
 
+        detect_cuts = cfg.detect_cuts if cfg.detect_cuts is not None else cfg.camera == "moving"
+        if detect_cuts:
+            from .shots import detect_shot_cuts
+            t0 = time.time()
+            self.shot_cuts = detect_shot_cuts(frames)
+            print(f"   ✂️  {len(self.shot_cuts)} changements de plan détectés"
+                  + (f" (à {', '.join(f'{c / cfg.fps:.1f}s' for c in self.shot_cuts[:10])}"
+                     f"{'...' if len(self.shot_cuts) > 10 else ''})" if self.shot_cuts else ""))
+            self._tick("changements de plan", t0)
+
         t0 = time.time()
         self.calibrate(frames)
         self._tick("calibration", t0)
@@ -382,6 +403,12 @@ class MatchPipeline:
         if self.calibration is not None:
             c = self.calibration.image_corners_projection(info["width"], info["height"])
             corners = {f: c for f in range(len(frames))}
+        elif self.calibration_track is not None:
+            corners = {}
+            for f in range(len(frames)):
+                cal = self.calibration_at(f)
+                if cal is not None:
+                    corners[f] = cal.image_corners_projection(info["width"], info["height"])
 
         teams = [{"team_id": k, "jersey_color": v} for k, v in sorted(self.team_colors.items())]
         meta = {
@@ -395,6 +422,7 @@ class MatchPipeline:
             },
             "teams": teams,
             "calibration": self.calibration_report,
+            "shot_cuts": self.shot_cuts,
             "processing": {
                 "config": {k: v for k, v in asdict(cfg).items() if k not in ("video", "out_dir")},
                 "sam2_model": getattr(self, "sam2_size", None),
@@ -416,7 +444,8 @@ class MatchPipeline:
             t0 = time.time()
             paths["video"] = render_tracking_video(self.frames_dir, players, self.out_dir / "controle.mp4",
                                                    cfg.fps, cfg.pitch_length, cfg.pitch_width,
-                                                   self.calibration)
+                                                   self.calibration_at
+                                                   if (self.calibration or self.calibration_track) else None)
             self._tick("vidéo de contrôle", t0)
 
         if not cfg.keep_frames:

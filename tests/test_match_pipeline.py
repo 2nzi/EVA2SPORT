@@ -138,3 +138,35 @@ def test_export_skillcorner_format(tmp_path):
     meta = json.load(open(paths["match_data"]))
     assert meta["players"][0]["metrics"]["distance_m"] == pytest.approx(2.9, abs=0.01)
     assert format_timestamp(3725.5) == "01:02:05.50"
+
+
+def test_shot_cut_detection(tmp_path):
+    import cv2
+    from eva2sport.match.shots import detect_shot_cuts
+    paths = []
+    rng = np.random.default_rng(0)
+    for i in range(20):
+        if i < 12:   # pelouse qui défile (panoramique)
+            img = np.full((180, 320, 3), (40, 140 + i, 50), np.uint8)
+            cv2.circle(img, (20 + 10 * i, 90), 10, (255, 255, 255), -1)
+        else:        # gros plan : autres couleurs
+            img = np.full((180, 320, 3), (60, 60, 200), np.uint8)
+            img[40:140, 100:220] = (200, 180, 150)
+        img = cv2.add(img, rng.integers(0, 6, img.shape, dtype=np.uint8))
+        p = tmp_path / f"{i:05d}.jpg"
+        cv2.imwrite(str(p), img)
+        paths.append(p)
+    assert detect_shot_cuts(paths) == [12]
+
+
+def test_calibration_track_does_not_cross_cuts():
+    from eva2sport.calibration.video import CalibrationTrack, drop_inconsistent_keyframes
+    a, b = make_camera(15.0), make_camera(25.0)
+    track = CalibrationTrack({0: a, 10: b}, max_gap=10, shot_cuts=[6])
+    uv = np.array([[960.0, 800.0]])
+    np.testing.assert_allclose(track.calibration_at(3).image_to_pitch(uv), a.image_to_pitch(uv), atol=1e-6)
+    np.testing.assert_allclose(track.calibration_at(8).image_to_pitch(uv), b.image_to_pitch(uv), atol=1e-6)
+    # Une image clé aberrante entre deux voisines cohérentes est écartée
+    weird = make_camera(60.0)
+    assert drop_inconsistent_keyframes({0: a, 5: weird, 10: a}) == [5]
+    assert drop_inconsistent_keyframes({0: a, 5: weird, 10: a}, shot_cuts=[5]) == []

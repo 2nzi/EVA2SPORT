@@ -133,7 +133,7 @@ class FakeDetector:
         return dets
 
 
-def run_tracker(tmp_path, video, chunk_size=10, **kwargs):
+def run_tracker(tmp_path, video, chunk_size=10, shot_cuts=(), **kwargs):
     frames_dir = video.write(tmp_path / "frames")
     tracker = AutoPlayerTracker(FakePredictor(video), FakeDetector(video, frames_dir),
                                 chunk_size=chunk_size, verbose=False, appearance_every=1, **kwargs)
@@ -142,7 +142,7 @@ def run_tracker(tmp_path, video, chunk_size=10, **kwargs):
     def on_frame(f, ids, masks, scores):
         per_frame[f] = {oid: m for oid, m in zip(ids, masks) if m.any()}
 
-    tracker.track(frames_dir, on_frame)
+    tracker.track(frames_dir, on_frame, shot_cuts=shot_cuts)
     return tracker, per_frame
 
 
@@ -251,3 +251,26 @@ def test_referee_is_not_assigned_to_a_team(tmp_path):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_chunk_plan_respects_shot_cuts():
+    from eva2sport.tracking.auto_tracker import plan_chunks
+    assert plan_chunks(15, 5) == [(0, 4, False, False), (4, 8, False, False),
+                                  (8, 12, False, False), (12, 14, True, False)]
+    plan = plan_chunks(15, 5, [7])
+    assert (7, 11, False, True) in plan             # nouveau plan : départ à zéro
+    assert all(not (s < 7 <= e) for s, e, _, _ in plan if s != 7)   # aucun bloc ne traverse la coupure
+
+
+def test_every_frame_emitted_once_with_shot_cut(tmp_path):
+    video = SyntheticVideo(30, [
+        dict(color=(0, 0, 255), x0=50, y=100, vx=3, visible=always),
+        dict(color=(255, 0, 0), x0=300, y=200, vx=-2, visible=always),
+    ])
+    tracker, per_frame = run_tracker(tmp_path, video, shot_cuts=[13])
+    assert sorted(per_frame) == list(range(30))
+    assert tracker.stats.get("shot_cuts") == 1
+    # Après la coupure, nouveaux identifiants (le raccord se fait ensuite sur le terrain)
+    before = set().union(*(per_frame[f].keys() for f in range(13)))
+    after = set().union(*(per_frame[f].keys() for f in range(13, 30)))
+    assert before and after and not (before & after)

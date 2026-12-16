@@ -22,6 +22,7 @@ def _cmd_run(args) -> int:
         out_dir=args.out or str(Path("outputs") / Path(args.video).stem),
         fps=args.fps, start=args.start, duration=args.duration, period=args.period,
         calibration=args.calib, camera=args.camera, calib_samples=args.calib_samples,
+        calib_every_s=args.calib_every, detect_cuts=args.detect_cuts,
         pitch_length=args.pitch_length, pitch_width=args.pitch_width,
         sam2_model=args.sam2_model, chunk_size=args.chunk_size,
         detector_weights=args.detector, detector_confidence=args.confidence,
@@ -96,7 +97,12 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--calib", help="Fichier de calibration (cam_params ou points image↔terrain)")
     r.add_argument("--camera", choices=["static", "moving", "none"], default="static",
                    help="Caméra fixe (défaut), qui bouge, ou pas de calibration")
-    r.add_argument("--calib-samples", type=int, default=12)
+    r.add_argument("--calib-samples", type=int, default=12,
+                   help="Caméra fixe : nombre d'images essayées pour la calibration")
+    r.add_argument("--calib-every", type=float, default=0.5,
+                   help="Caméra mobile : une calibration toutes les N secondes (défaut 0.5)")
+    r.add_argument("--detect-cuts", action=argparse.BooleanOptionalAction, default=None,
+                   help="Détecter les changements de plan (défaut : oui si --camera moving)")
     r.add_argument("--pitch-length", type=float, default=105.0)
     r.add_argument("--pitch-width", type=float, default=68.0)
     r.add_argument("--sam2-model", choices=["tiny", "small", "base_plus", "large"])

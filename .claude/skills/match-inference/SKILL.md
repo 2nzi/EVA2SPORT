@@ -15,6 +15,12 @@ eva2sport run match.mp4 --out outputs/essai --start 600 --duration 120
 eva2sport run match.mp4 --out outputs/match --calib outputs/essai/calibration.json
 ```
 
+**Caméra qui bouge** (diffusion TV, caméra qui suit le jeu, Veo/Pixellot en mode
+panoramique) : ajouter `--camera moving` et **ne pas** passer `--calib`. La calibration
+est refaite toutes les 0,5 s (`--calib-every`) et les changements de plan (ralentis,
+gros plans) sont détectés : le suivi repart de zéro à chaque plan, puis les morceaux
+sont raccordés par leur position sur le terrain.
+
 Si la calibration automatique échoue (message « Calibration automatique impossible »),
 créer un fichier de points : au moins 4 repères visibles et répartis (coins de surface,
 intersection ligne médiane / touche, centre), coordonnées terrain avec origine au centre :
@@ -43,6 +49,8 @@ print(t.groupby("frame").player_id.count().describe())   # joueurs suivis par im
 
 Signaux d'alerte :
 - **Calibration** : `calibration.rep_err` > 10 px, ou lignes mal placées dans `controle.mp4`.
+  Caméra mobile : part d'images clés calibrées (`calibration.plausible / attempted`) et
+  `shot_cuts` (des coupures toutes les 2 s = faux positifs du détecteur de plans).
 - **Identités** : nombre de `player_id` ≫ 22 + arbitres → pertes d'identité ; regarder
   combien de morceaux sont raccordés (`source_track_ids`) et `tracker_stats` (`reidentified`, `duplicates_removed`, `lost_events`).
 - **Équipes** : déséquilibre fort entre `team_id` 1 et 2, ou beaucoup de `role: other`.

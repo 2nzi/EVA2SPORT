@@ -8,7 +8,9 @@ Une exécution produit, dans le dossier `--out` :
 | `tracking.csv` | Les mêmes positions en tableau, une ligne par joueur et par image |
 | `match_data.json` | Métadonnées : terrain, équipes, joueurs, calibration, paramètres et temps de calcul |
 | `metrics_players.csv` | Métriques physiques par joueur (voir [METRICS.md](METRICS.md)) |
-| `calibration.json` | Calibration utilisée (réutilisable avec `--calib` pour la même caméra) |
+| `calibration.json` | Caméra fixe : calibration utilisée (réutilisable avec `--calib` pour la même caméra) |
+| `calibration_keyframes.json` | Caméra mobile : calibration de chaque image clé et changements de plan |
+| `tracklets_raw.json` | Sortie brute de SAM2 : permet de refaire la suite avec `--reuse-tracking` sans relancer SAM2 |
 | `controle.mp4` | Vidéo de contrôle : numéros sur l'image, lignes du terrain projetées, mini-carte |
 | `masks.jsonl` | (option `--save-masks`) masques SAM2 en RLE COCO, une ligne par image |
 
